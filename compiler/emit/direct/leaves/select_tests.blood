@@ -840,3 +840,36 @@ test "emit_direct_bucket_leaf_ids defers max-depth split fast leaf until a short
     assert !picked_short.contains(fill_ids[n_fill - 1])
     assert picked_short.len() == n_fill + 5
 }
+
+test "StdArchive admits non-tiny strictly-always-inline chains beyond DIRECT_SHARD_AI_CHAIN_MAX_WOPS" {
+    let caller_id = ed_sel_id("std.hash.chain_caller")
+    let a1_id = ed_sel_id("std.hash.chain_a1")
+    let a2_id = ed_sel_id("std.hash.chain_a2")
+    let a3_id = ed_sel_id("std.hash.chain_a3")
+    let all: Vec<DirectFnUnit> = [
+        ed_sel_unit("caller", caller_id, [a1_id]),
+        ed_sel_unit("a1", a1_id, [a2_id]),
+        ed_sel_unit("a2", a2_id, [a3_id]),
+        ed_sel_unit("a3", a3_id, []),
+    ]
+    let meta = Map.new<blood.link.UnitId, LeafMeta>()
+    meta.insert(a1_id, LeafMeta { ops: 20, flags: LEAF_ALWAYS })
+    meta.insert(a2_id, LeafMeta { ops: DIRECT_SHARD_AI_CHAIN_MAX_WOPS, flags: LEAF_ALWAYS })
+    meta.insert(a3_id, LeafMeta { ops: compiler.LEAF_TIER0_MAX_WOPS + 1, flags: LEAF_ALWAYS })
+    let calls = Map.new<blood.link.UnitId, Vec<blood.link.UnitId>>()
+    calls.insert(a1_id, [a2_id])
+    calls.insert(a2_id, [a3_id])
+    let sel = leaf_test_make_select(all.view_of(), caller_id, move meta, move calls)
+    let idx = leaf_test_unit_index(all.view_of())
+    let lab = leaf_test_labels(all.len())
+    let rt_names = Map.new<str, blood.link.UnitId>()
+
+    // Ordinary program builds keep `DIRECT_SHARD_AI_CHAIN_MAX_WOPS` and drop `a3`.
+    let prog = emit_direct_bucket_leaf_ids([0], all.view_of(), idx, sel, lab, rt_names, .None)?
+    assert prog.contains(a1_id) && prog.contains(a2_id) && !prog.contains(a3_id)
+
+    // Precompiled `std` archives admit the full strictly-`@inline(always)` chain.
+    sel.policy = .StdArchive
+    let arch = emit_direct_bucket_leaf_ids([0], all.view_of(), idx, sel, lab, rt_names, .None)?
+    assert arch.contains(a1_id) && arch.contains(a2_id) && arch.contains(a3_id)
+}

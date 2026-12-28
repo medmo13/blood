@@ -160,8 +160,9 @@ priv fn emit_direct_leaf_pool_of(all: [DirectFnUnit], pick_at: Vec<u64>, w_n: u6
 
 /// Cross-shard leaf-mirroring policy for [[emit_direct_bucket_leaf_ids]]. `Program` keeps the
 /// per-shard marked budget and `DIRECT_SHARD_TIER1_MAX_DEPTH` for ordinary builds; `StdArchive`
-/// admits tiny marked leaves (`<= LEAF_TIER0_MAX_WOPS`) without spending the marked or chain
-/// w-op budget and follows them up to `DIRECT_LEAF_MAX_DEPTH` inside once-built `std` archives.
+/// admits strictly-`@inline(always)` chains (`ai_chain`) and tiny marked leaves
+/// (`<= LEAF_TIER0_MAX_WOPS`) without spending the marked or chain w-op budgets and follows tiny
+/// marked leaves up to `DIRECT_LEAF_MAX_DEPTH` inside once-built `std` archives.
 @derive(Copy)
 priv enum LeafPolicy { Program, StdArchive }
 
@@ -403,10 +404,14 @@ priv fn emit_direct_bucket_leaf_ids(
     emit_direct_pri_sort(mut ai_direct, all)
     for (_key, ri) in ai_direct { always_out.push(all[ri].id) }
     if ai_chain.len() > 0 {
-        let chain_budget = LeafPoolBudget { max_wops: DIRECT_SHARD_AI_CHAIN_MAX_WOPS }
         emit_direct_pri_sort(mut ai_chain, all)
-        for (_key, ri) in ai_chain {
-            let _ = emit_direct_admit_marked(all[ri].id, sel, mut chain_budget, mut always_out)
+        if sel.policy is .StdArchive {
+            for (_key, ri) in ai_chain { always_out.push(all[ri].id) }
+        } else {
+            let chain_budget = LeafPoolBudget { max_wops: DIRECT_SHARD_AI_CHAIN_MAX_WOPS }
+            for (_key, ri) in ai_chain {
+                let _ = emit_direct_admit_marked(all[ri].id, sel, mut chain_budget, mut always_out)
+            }
         }
     }
     let admitted_always = Set.with_capacity<blood.link.UnitId>(always_out.len())

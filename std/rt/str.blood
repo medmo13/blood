@@ -599,7 +599,7 @@ priv fn str_copy_bytes_heap(p: u64, n: u64, site: u64) -> str {
     rt_str_from_parts(fresh, n, cap)
 }
 
-@inline
+@inline(always)
 @overflow(wrap)
 pub fn str_copy_bytes(p: u64, n: u64, site: u64) -> str {
     if n == 1u64 { return rt_str_from_parts(rt_load_u8(p, 0u64).to_u64(), 0u64, 0x8100_0000_0000_0000u64) }
