@@ -204,6 +204,8 @@ pub enum BirOp {
     RtSlicePtr { @compiler.BirIds(role: "reg", access: "def") dst: u32, @compiler.BirIds(role: "reg", access: "read") src: u32 },
     /// IEEE 802.3 CRC-32 update (`crc32_ieee_update(crc: u32, data: [u8]) -> u32`).
     Crc32Ieee { @compiler.BirIds(role: "reg", access: "def") dst: u32, @compiler.BirIds(role: "reg", access: "read") crc: u32, @compiler.BirIds(role: "reg", access: "read") data: u32 },
+    /// Castagnoli CRC-32C update (`crc32c_update(crc: u32, data: [u8]) -> u32`).
+    Crc32c { @compiler.BirIds(role: "reg", access: "def") dst: u32, @compiler.BirIds(role: "reg", access: "read") crc: u32, @compiler.BirIds(role: "reg", access: "read") data: u32 },
     /// Hardware-only 4-way AES-128/256-CTR XOR (`try_crypto_aes_ctr_xor(mut dst, rk, iv_ctr, src) -> bool`).
     CryptoAesCtrXor { @compiler.BirIds(role: "reg", access: "def") dst_ok: u32, @compiler.BirIds(access: "write") dst: BirPlace, @compiler.BirIds(role: "reg", access: "read") rk: u32, @compiler.BirIds(role: "reg", access: "read") iv_ctr: u32, @compiler.BirIds(role: "reg", access: "read") src: u32, bounds: Bounds },
     /// Hardware-only 4-way aggregated Karatsuba GHASH (`try_crypto_ghash_blocks(mut tag, h, blocks) -> bool`).
@@ -358,7 +360,7 @@ pub enum BirOpFamily { Inst, Scalar, Aggregate, Sequence, Gap }
 pub fn bir_op_family(op: BirOp) -> BirOpFamily {
     match op {
         BirOp.Const | BirOp.Copy | BirOp.Unary | BirOp.Binary | BirOp.Cast | BirOp.MathUnary | BirOp.CarryArith
-        | BirOp.BlackBox | BirOp.LaneBinary | BirOp.LaneSplat | BirOp.LaneOp | BirOp.CryptoSha256Blocks | BirOp.Crc32Ieee | BirOp.CryptoAesCtrXor | BirOp.CryptoGhashBlocks | BirOp.CryptoSha512Blocks | BirOp.CryptoSha1Blocks => BirOpFamily.Scalar,
+        | BirOp.BlackBox | BirOp.LaneBinary | BirOp.LaneSplat | BirOp.LaneOp | BirOp.CryptoSha256Blocks | BirOp.Crc32Ieee | BirOp.Crc32c | BirOp.CryptoAesCtrXor | BirOp.CryptoGhashBlocks | BirOp.CryptoSha512Blocks | BirOp.CryptoSha1Blocks => BirOpFamily.Scalar,
         BirOp.QuoteDef | BirOp.LoadConstDef | BirOp.ContractBegin | BirOp.ContractEnd | BirOp.UnwindBegin | BirOp.UnwindEnd | BirOp.InterruptTake | BirOp.CpuHas | BirOp.TraceFail
         | BirOp.TestCheck | BirOp.TargetLinux | BirOp.SiteHere | BirOp.Call | BirOp.MakeFn | BirOp.MakeStackFn | BirOp.CallFn
         | BirOp.CCall | BirOp.AtomicLoad | BirOp.AtomicStore | BirOp.AtomicRmw | BirOp.AtomicCmpXchg

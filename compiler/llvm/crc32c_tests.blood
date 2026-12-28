@@ -1,0 +1,166 @@
+/// LLVM lowering & Clang verification tests for `BirOp.Crc32c` (`crc32c_update`).
+namespace compiler;
+
+priv fn crc32c_probe_wire(target: str) -> BirWire {
+    let m = empty_module()
+    // 0: u32, 1: u8, 2: [u8]
+    m.types = [
+        ty_scalar(BirScalar.U32),
+        ty_scalar(BirScalar.U8),
+        BirTypeNode.Slice { elem: 1 },
+    ]
+    let params: Vec<BirParam> = [
+        BirParam { name: "crc", slot: 0, ty: 0, convention: ParamConvention.Read },
+        BirParam { name: "data", slot: 1, ty: 2, convention: ParamConvention.Read },
+    ]
+    let slots: Vec<BirSlot> = [
+        BirSlot { id: 0, name: "crc", ty: 0, kind: BirSlotKind.ParamValue },
+        BirSlot { id: 1, name: "data", ty: 2, kind: BirSlotKind.ParamValue },
+    ]
+    let regs: Vec<u32> = [0, 2, 0]
+    let insts: Vec<BirInst> = [
+        ir_probe_copy_load(0, BirPlace { root: 0, projections: [] }),
+        ir_probe_copy_load(1, BirPlace { root: 1, projections: [] }),
+        ir_probe_inst(BirOp.Crc32c { dst: 2, crc: 0, data: 1 }),
+    ]
+    let proc = ir_probe_fn(0, params, slots, 0, regs, insts, 2)
+    m.refs = [tcallee(0xC3C5)]
+    m.functions.push(BirFunctionEntry { def: 0, function: proc })
+    BirWire { target: target.clone(), entry_abi: EntryAbi.Program, arena_capacity_bytes: 65536, unchecked_bounds: false, module: m, library: Option<AbiPlan>.None }
+}
+
+test "clang lowers Crc32c across x86-64, aarch64, windows, and wasm32" {
+    provide { std.os.Libc } {
+        let cc = ir_judge_cc()
+        assert cc != ""
+
+        // x86-64 Linux: CPUID-guarded SSE4.2 crc32q/crc32b isolated in #6.
+        let u_x64 = ir_probe_unit(crc32c_probe_wire("x86_64-unknown-linux-gnu"), [])?
+        u_x64.simd_isa = SimdIsa.X86Avx2
+        let ir_x64 = emit_fn_unit(u_x64)?
+        assert ir_x64.contains("@__blood_has_sse42")
+        assert ir_x64.contains("@llvm.x86.sse42.crc32.64.64")
+        assert ir_x64.contains("@llvm.x86.sse42.crc32.32.8")
+        assert ir_x64.contains("attributes #6 = { nounwind \"target-features\"=\"+crc32\" }")
+        let asm_x64 = simd_compile_asm(cc, "crc32c_x64", "x86_64-unknown-linux-gnu", ["-O3", "-march=x86-64"], ir_x64)?
+        assert asm_x64.contains("crc32")
+        assert asm_x64.contains("cpuid")
+
+        // Apple Silicon arm64: direct crc32cx/crc32cb under NeonCrypto (no runtime probe).
+        let u_mac = ir_probe_unit(crc32c_probe_wire("aarch64-apple-darwin"), [])?
+        u_mac.simd_isa = SimdIsa.NeonCrypto
+        let ir_mac = emit_fn_unit(u_mac)?
+        assert !ir_mac.contains("getauxval")
+        assert ir_mac.contains("@llvm.aarch64.crc32cx")
+        assert ir_mac.contains("@llvm.aarch64.crc32cb")
+        assert ir_mac.contains("attributes #6 = { nounwind \"target-features\"=\"+crc\" }")
+        let asm_mac = simd_compile_asm(cc, "crc32c_mac", "aarch64-apple-darwin", ["-O3"], ir_mac)?
+        assert asm_mac.contains("crc32cx") && asm_mac.contains("crc32cb")
+
+        // AArch64 Linux without NeonCrypto: getauxval(AT_HWCAP) HWCAP_CRC32 (128) dispatch.
+        let u_al = ir_probe_unit(crc32c_probe_wire("aarch64-unknown-linux-gnu"), [])?
+        u_al.simd_isa = SimdIsa.Neon
+        let ir_al = emit_fn_unit(u_al)?
+        assert ir_al.contains("@getauxval")
+        assert ir_al.contains("@__blood_hwcap_crc32")
+        let _ = simd_compile_asm(cc, "crc32c_al", "aarch64-unknown-linux-gnu", ["-O3"], ir_al)?
+
+        // AArch64 Windows without NeonCrypto: IsProcessorFeaturePresent(31) dispatch.
+        let u_aw = ir_probe_unit(crc32c_probe_wire("aarch64-pc-windows-msvc"), [])?
+        u_aw.simd_isa = SimdIsa.Neon
+        let ir_aw = emit_fn_unit(u_aw)?
+        assert ir_aw.contains("@IsProcessorFeaturePresent")
+        assert ir_aw.contains("@__blood_win_crc32")
+        let _ = simd_compile_asm(cc, "crc32c_aw", "aarch64-pc-windows-msvc", ["-O3"], ir_aw)?
+
+        // x86-64 Windows MSVC: valid COFF lowering.
+        let u_xw = ir_probe_unit(crc32c_probe_wire("x86_64-pc-windows-msvc"), [])?
+        u_xw.simd_isa = SimdIsa.X86Avx2
+        let ir_xw = emit_fn_unit(u_xw)?
+        let _ = simd_compile_asm(cc, "crc32c_xw", "x86_64-pc-windows-msvc", ["-O3", "-march=x86-64"], ir_xw)?
+
+        // Wasm32: pure software fallback with i32 GEP, no #6.
+        let u_w = ir_probe_unit(crc32c_probe_wire("wasm32-unknown-unknown"), [])?
+        u_w.simd_isa = SimdIsa.WasmSimd128
+        let ir_w = emit_fn_unit(u_w)?
+        assert ir_w.contains("@__blood_crc32c_sw")
+        assert !ir_w.contains("attributes #6")
+        let _ = simd_compile_asm(cc, "crc32c_w", "wasm32-unknown-unknown", ["-O3"], ir_w)?
+    }
+}
+
+priv fn crc32c_oracle_c_driver() -> str {
+    "#include <stdint.h>\n#include <stddef.h>\nextern uint32_t c_crc32c_hw(uint32_t, const uint8_t*, uint64_t);\nextern uint32_t c_crc32c_sw(uint32_t, const uint8_t*, uint64_t);\nstatic uint32_t ref_crc32c(uint32_t c, const uint8_t *p, uint64_t len) {\n  c = ~c;\n  for (uint64_t i = 0; i < len; i++) {\n    c ^= p[i];\n    for (int b = 0; b < 8; b++) c = (c >> 1) ^ (0x82f63b78u & -(c & 1u));\n  }\n  return ~c;\n}\nint main(void) {\n  const char *tv = \"123456789\";\n  if (c_crc32c_hw(0, (const uint8_t*)tv, 9) != 0xe3069283u) return 1;\n  if (c_crc32c_sw(0, (const uint8_t*)tv, 9) != 0xe3069283u) return 2;\n  if (c_crc32c_hw(0, (const uint8_t*)tv, 0) != 0u) return 3;\n  uint8_t buf[1600];\n  for (size_t i = 0; i < sizeof(buf); i++) buf[i] = (uint8_t)((i * 73 + 19) ^ (i >> 5));\n  uint32_t seeds[] = { 0u, 1u, 0x12345678u, 0xdeadbeefu, 0xffffffffu };\n  for (uint64_t len = 0; len <= 256; len++) {\n    for (uint64_t off = 0; off < 16; off++) {\n      for (size_t si = 0; si < 5; si++) {\n        uint32_t seed = seeds[si];\n        uint32_t ref = ref_crc32c(seed, buf + off, len);\n        if (c_crc32c_hw(seed, buf + off, len) != ref) return 10 + (int)(len & 127);\n      }\n    }\n  }\n  for (uint64_t len = 257; len <= 1536; len++) {\n    uint32_t seed = (uint32_t)(len * 2654435761u);\n    uint64_t off = len & 15;\n    if (c_crc32c_hw(seed, buf + off, len) != ref_crc32c(seed, buf + off, len)) return 10 + (int)(len & 127);\n  }\n  for (uint64_t len = 0; len <= 128; len++) {\n    uint32_t seed = (uint32_t)(len * 2654435761u);\n    if (c_crc32c_sw(seed, buf + (len & 15), len) != ref_crc32c(seed, buf + (len & 15), len)) return 200;\n  }\n  uint64_t splits[] = { 0, 1, 7, 8, 9, 15, 16, 31, 32, 33, 63, 64, 127, 128, 255, 256, 511, 1024 };\n  uint32_t full = ref_crc32c(0x12345678u, buf + 3, 1500);\n  for (size_t i = 0; i < sizeof(splits) / sizeof(splits[0]); i++) {\n    uint64_t s = splits[i];\n    uint32_t mid = c_crc32c_hw(0x12345678u, buf + 3, s);\n    if (c_crc32c_hw(mid, buf + 3 + s, 1500 - s) != full) return 201;\n  }\n  return 0;\n}\n"
+}
+
+test "Crc32c emitted hardware and software paths match bitwise Castagnoli reference on host" {
+    provide { std.os.Libc } {
+        let cc = ir_judge_cc()
+        assert cc != ""
+        let x86_host = std.os.linux() && (std.os.host_cpu() is std.os.CpuArch.X86_64)
+        let arm_mac = std.os.macos() && (std.os.host_cpu() is std.os.CpuArch.Aarch64)
+        let arm_linux = std.os.linux() && (std.os.host_cpu() is std.os.CpuArch.Aarch64)
+        if !x86_host && !arm_mac && !arm_linux { return }
+        let triple: str = if x86_host { "x86_64-unknown-linux-gnu" } else if arm_mac { "aarch64-apple-darwin" } else { "aarch64-unknown-linux-gnu" }
+        let isa: SimdIsa = if x86_host { SimdIsa.Generic } else if arm_mac { SimdIsa.NeonCrypto } else { SimdIsa.Neon }
+        let callee: str = if arm_mac { "@__blood_crc32c_arm" } else { "@__blood_crc32c_dispatch" }
+        let dir = std.os.temp_dir("/tmp", "blood-crc32c-run")?
+        defer { let _ = try { std.os.remove_all(dir)?; true } catch { std.os.Errno { .. } => false } }
+        shard_test_write("$dir/main.c", crc32c_oracle_c_driver())?
+        let u_hw = ir_probe_unit(crc32c_probe_wire(triple), [])?
+        u_hw.simd_isa = isa
+        let ir_hw = std.text.replace(emit_fn_unit(u_hw)?, " = external hidden constant i8", " = internal constant i8 0")
+        ir_hw.push("\ndefine i32 @c_crc32c_hw(i32 %c, ptr %p, i64 %l) nounwind {\nentry:\n  %r = call fastcc i32 ${callee}(i32 %c, ptr %p, i64 %l)\n  ret i32 %r\n}\n")
+        ir_hw.push("define i32 @c_crc32c_sw(i32 %c, ptr %p, i64 %l) nounwind {\nentry:\n  %r = call fastcc i32 @__blood_crc32c_sw(i32 %c, ptr %p, i64 %l)\n  ret i32 %r\n}\n")
+        let ll_path = "$dir/hw.ll"
+        shard_test_write(ll_path, ir_hw)?
+        for opt: str in ["-O0", "-O3"] {
+            let obj_path = "$dir/hw_${opt}.o"
+            let bin_path = "$dir/crc32c_${opt}"
+            let c_obj = std.sys.command(cc)
+            std.sys.arg(mut c_obj, opt)
+            if x86_host { std.sys.arg(mut c_obj, "-march=x86-64") }
+            for a in ["-Wno-override-module", "-c", ll_path.clone(), "-o", obj_path.clone()] { std.sys.arg(mut c_obj, a) }
+            let bo = provide { std.sys.SystemProcess } { std.sys.Process.run_status(c_obj)? }
+            if !(bo.status is std.sys.Exit.Code { code: 0 }) { std.os.print("clang obj err: ${bo.stderr}\n")?; fail std.sys.Nonzero { output: bo } }
+            let cmd = std.sys.command(cc)
+            std.sys.arg(mut cmd, opt)
+            if x86_host { std.sys.arg(mut cmd, "-march=x86-64") }
+            for a in ["$dir/main.c", obj_path, "-o", bin_path.clone()] { std.sys.arg(mut cmd, a) }
+            let b = provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+            if !(b.status is std.sys.Exit.Code { code: 0 }) { std.os.print("clang err: ${b.stderr}\n")?; fail std.sys.Nonzero { output: b } }
+            let r = provide { std.sys.SystemProcess } { std.sys.Process.run_status(std.sys.command(bin_path))? }
+            assert r.status is std.sys.Exit.Code { code: 0 }
+        }
+    }
+}
+
+test "crc32c honours disabled SSE4.2 and CRC features" {
+    for f in ["-sse4.2", "+nosse4.2", "+sse4.2,-sse4.2", "-crc32", "+nocrc32", "+crc32,-crc32"] {
+        let u = ir_probe_unit(crc32c_probe_wire("x86_64-unknown-linux-gnu"), [])?
+        u.simd_isa = .X86Avx2
+        u.target_attrs = TargetCpuAttrs { cpu: "", features: f.clone() }
+        let ir = emit_fn_unit(u)?
+        assert ir.contains("call fastcc i32 @__blood_crc32c_sw(")
+        assert !ir.contains("attributes #6") && !ir.contains("@__blood_crc32c_x86") && !ir.contains("@__blood_has_sse42")
+    }
+    let u_re_x = ir_probe_unit(crc32c_probe_wire("x86_64-unknown-linux-gnu"), [])?
+    u_re_x.simd_isa = .X86Avx2
+    u_re_x.target_attrs = TargetCpuAttrs { cpu: "", features: "-sse4.2,+sse4.2" }
+    assert emit_fn_unit(u_re_x)?.contains("@__blood_crc32c_x86")
+
+    for f in ["-crc", "+nocrc", "+crc,-crc"] {
+        for (triple, isa) in [("aarch64-apple-darwin", SimdIsa.NeonCrypto), ("aarch64-unknown-linux-gnu", .Neon), ("aarch64-pc-windows-msvc", .Neon), ("aarch64-pc-windows-msvc", .NeonCrypto)] {
+            let u = ir_probe_unit(crc32c_probe_wire(triple), [])?
+            u.simd_isa = isa
+            u.target_attrs = TargetCpuAttrs { cpu: "", features: f.clone() }
+            let ir = emit_fn_unit(u)?
+            assert ir.contains("call fastcc i32 @__blood_crc32c_sw(")
+            assert !ir.contains("attributes #6") && !ir.contains("@__blood_crc32c_arm") && !ir.contains("getauxval") && !ir.contains("IsProcessorFeaturePresent")
+        }
+    }
+    let u_re_a = ir_probe_unit(crc32c_probe_wire("aarch64-unknown-linux-gnu"), [])?
+    u_re_a.simd_isa = .Neon
+    u_re_a.target_attrs = TargetCpuAttrs { cpu: "", features: "-crc,+crc" }
+    assert emit_fn_unit(u_re_a)?.contains("@__blood_crc32c_arm")
+}

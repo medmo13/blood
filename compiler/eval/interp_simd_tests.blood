@@ -316,6 +316,24 @@ test "BIR VM eval_crc32_ieee matches IEEE 802.3 vector, continuation, and charge
     assert trapped
 }
 
+test "BIR VM eval_crc32_poly matches Castagnoli CRC-32C RFC 3720 vector and continuation" {
+    let h = heap_new(); let clk = t_clk()
+    let tv_items: Vec<Val> = [Val.Bits { bits: 49u64 + i } for i in 0..9]
+    let tv = heap_put(mut h, Cell.Buf { items: tv_items })
+    let f = place_test_frame(move [Val.Bits { bits: 0 }, tv, Val.Unit], move [])
+    let s0 = clk.steps
+    eval_crc32_poly(0x82f6_3b78u32, 2, 0, 1, mut f, mut h, mut clk)?
+    assert eval_bits(eval_reg(f, 2)?)? == 0xe306_9283u64
+    assert clk.steps - s0 == 9u64
+
+    let p1 = heap_put(mut h, Cell.Buf { items: [Val.Bits { bits: 49u64 + i } for i in 0..5] })
+    let p2 = heap_put(mut h, Cell.Buf { items: [Val.Bits { bits: 54u64 + i } for i in 0..4] })
+    let fp = place_test_frame(move [Val.Bits { bits: 0 }, p1, Val.Unit, p2, Val.Unit], move [])
+    eval_crc32_poly(0x82f6_3b78u32, 2, 0, 1, mut fp, mut h, mut clk)?
+    eval_crc32_poly(0x82f6_3b78u32, 4, 2, 3, mut fp, mut h, mut clk)?
+    assert eval_bits(eval_reg(fp, 4)?)? == 0xe306_9283u64
+}
+
 test "BIR VM try_crypto_aes_ctr_xor and try_crypto_ghash_blocks enforce bounds and return false" {
     let h = heap_new()
     let dst = heap_put(mut h, Cell.Buf { items: [Val.Bits { bits: 0 } for _i in 0..32] })

@@ -2526,13 +2526,21 @@ pub fn std.hash.crc32c(d: [u8]) -> u32 {
     std.hash.crc32c_from(0, d)
 }
 
-/// Continues a CRC-32C checksum via 4-way parallel slicing-by-8 (`4x1024` and `4x64`),
-/// slicing-by-16, and a straight-line 0..15-byte tail: `crc32c_from(crc32c(a), b)` is `crc32c`
-/// of `a` followed by `b`, matching [[std.hash.crc32_from]]. Pure Blood, zero heap allocations.
+/// The hardware CRC-32C update: takes and returns a finished CRC, like [[std.hash.crc32c_from]].
+priv fn crc32c_update(crc: u32, d: [u8]) -> u32 = @intrinsic("crc32c_update");
+
+/// Continues a CRC-32C checksum: `crc32c_from(crc32c(a), b)` is `crc32c` of `a` followed by `b`,
+/// matching [[std.hash.crc32_from]].
+/// Native builds take `@intrinsic("crc32c_update")` from 32 bytes up: hardware SSE4.2
+/// (`crc32q`/`crc32b`, behind a cached CPUID probe on x86-64) or ARMv8 CRC (`crc32cx`/`crc32cb`,
+/// direct on Apple silicon and probed once via `getauxval` / `IsProcessorFeaturePresent` on Linux
+/// and Windows). Inputs shorter than 32 bytes and Wasm keep pure-Blood slicing-by-8/16
+/// (`crc32c_long` / `crc32c_tail`). Zero heap allocations.
 @overflow(wrap)
 pub fn std.hash.crc32c_from(crc: u32, d: [u8]) -> u32 {
     let n: u64 = d.len()
     if n == 0u64 { return crc }
+    if std.os.target_os() != 3u8 && n >= 32u64 { return crc32c_update(crc, d) }
     if n >= 256u64 { return crc32c_long(crc, d) }
     crc32c_tail(crc ^ 0xffff_ffffu32, d, 0u64)
 }

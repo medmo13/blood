@@ -245,11 +245,11 @@ priv fn row_eq(a: Row, b: Row) -> bool {
     true
 }
 
-/// Exhaustive 182-row parity check pinning every field of `row_at`, `row_of`, `shape_of`,
+/// Exhaustive 183-row parity check pinning every field of `row_at`, `row_of`, `shape_of`,
 /// `accepts`, `binder_at`, `binder_of`, `caps_of`, `host_caps_of`, `index_of` and `id_of` against `ROWS`.
-test "exhaustive 182-row parity between ROWS and fast metadata / row_at lookups" {
+test "exhaustive 183-row parity between ROWS and fast metadata / row_at lookups" {
     let all: Vec<IntrinsicId> = std.Variants.values()
-    assert ROWS.len() == 182 && all.len() == ROWS.len()
+    assert ROWS.len() == 183 && all.len() == ROWS.len()
     let bb = row_at(IntrinsicId.RtBindBorrow)
     assert bb.views_first && bb.deterministic && bb.total && bb.caps == blood.Cap.Unsafe.bit() && id_of("rt_bind_borrow") is Option.Some(IntrinsicId.RtBindBorrow)
     assert id_of("cpu_has") is Option.Some(IntrinsicId.CpuHas)
@@ -281,6 +281,9 @@ test "exhaustive 182-row parity between ROWS and fast metadata / row_at lookups"
     let bc = row_at(.SimdBitcast)
     assert bc.id == .SimdBitcast && bc.id.index() == 181 && bc.total && bc.deterministic && !bc.worker_sync && !bc.target_abi && bc.caps == 0 && host_caps_of_id(.SimdBitcast) == 0 && bc.result is .Absent && bc.args.len() == 1 && bc.args[0] is .AnyView && bc.types.len() == 1 && bc.types[0] is .SimdAny && bc.ret is .SimdAny
     assert id_of("simd_bitcast") is .Some(.SimdBitcast)
+    let c32c = row_at(.Crc32cUpdate)
+    assert c32c.id == .Crc32cUpdate && c32c.id.index() == 182 && c32c.total && c32c.deterministic && c32c.transient && !c32c.worker_sync && !c32c.target_abi && c32c.caps == 0 && host_caps_of_id(.Crc32cUpdate) == 0 && c32c.args.len() == 2 && c32c.types[0] is .Word { bits: 32 } && c32c.types[1] is .ByteSlice && c32c.ret is .Word { bits: 32 }
+    assert id_of("crc32c_update") is .Some(.Crc32cUpdate)
     for (sb, sw, db, dw) in [(8u64, 1u64, 8u64, 1u64), (8, 8, 64, 1), (16, 8, 8, 16), (32, 4, 32, 4), (8, 32, 32, 8), (8, 64, 64, 8), (64, 64, 64, 64)] {
         assert simd_bitcast_shape_ok(sb, sw, db, dw)
     }

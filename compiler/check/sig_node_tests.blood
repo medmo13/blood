@@ -336,6 +336,13 @@ test "crc32_ieee_update takes exactly (u32, [u8]) -> u32" {
     assert sn_refused_with("fn bad(c: u32, d: [u8]) -> u64 = @intrinsic(\"crc32_ieee_update\")", "crc32_ieee_update", "returns")?
 }
 
+test "crc32c_update takes exactly (u32, [u8]) -> u32" {
+    assert sn_probe_refusal(sn_probe_def("fn ok(c: u32, d: [u8]) -> u32 = @intrinsic(\"crc32c_update\")")?) is Option.None
+    assert sn_refused_with("fn bad(c: i32, d: [u8]) -> u32 = @intrinsic(\"crc32c_update\")", "crc32c_update", "parameter 0")?
+    assert sn_refused_with("fn bad(c: u32, d: [u16]) -> u32 = @intrinsic(\"crc32c_update\")", "crc32c_update", "parameter 1")?
+    assert sn_refused_with("fn bad(c: u32, d: [u8]) -> u64 = @intrinsic(\"crc32c_update\")", "crc32c_update", "returns")?
+}
+
 test "float rounding intrinsics require exact f32 or f64 parameter and return widths" {
     for name in ["f32_floor", "f32_ceil", "f32_trunc"] {
         assert sn_probe_refusal(sn_probe_def("fn ok(x: f32) -> f32 = @intrinsic(\"$name\")")?) is Option.None
